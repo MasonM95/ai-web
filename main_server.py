@@ -9,33 +9,44 @@ except ImportError:
     pass  # dotenv optional
 
 
-# 2. Fix the Windows folder path tracking manually
+# Make the project folder importable, so ``youtube.youtube_tools`` resolves.
 current_dir = Path(__file__).parent.absolute()
 if str(current_dir) not in sys.path:
     sys.path.insert(0, str(current_dir))
 
 from fastmcp import FastMCP
 
-# 3. Initialize your master server context
 suite = FastMCP("AI Web Tools Suite")
 
-# 4. Conditionally mount YouTube sub-app
-enable_youtube = os.getenv("ENABLE_YOUTUBE", "false").lower() in ("true", "1", "yes")
-if enable_youtube:
-    from youtube.youtube_tools import yt_mcp
-    suite.mount(yt_mcp, namespace="yt")
-else:
-    # YouTube MCP disabled
-    pass
+# Mount one sub-app per site.
+# (env flag, module path, sub-app object name, tool namespace)
+MODULES = [
+    ("ENABLE_YOUTUBE", "youtube.youtube_tools", "yt_mcp", "yt"),
+    ("ENABLE_GITHUB_SEARCH", "github_search.github_tools", "gh_mcp", "gh"),
+    ("ENABLE_WEB", "web.web_tools", "web_mcp", "web"),
+    ("ENABLE_EBAY", "ebay.ebay_tools", "ebay_mcp", "ebay"),
+    ("ENABLE_ALIEXPRESS", "aliexpress.aliexpress_tools", "ali_mcp", "ali"),
+    ("ENABLE_REDDIT", "reddit.reddit_tools", "reddit_mcp", "reddit"),
+    ("ENABLE_HUGGINGFACE", "huggingface.hf_tools", "hf_mcp", "hf"),
+    ("ENABLE_INSTAGRAM", "instagram.instagram_tools", "ig_mcp", "ig"),
+    ("ENABLE_RESEARCH", "research.research_tools", "research_mcp", "research"),
+]
 
-# 5. Conditionally mount GitHub Search sub-app
-enable_github = os.getenv("ENABLE_GITHUB_SEARCH", "false").lower() in ("true", "1", "yes")
-if enable_github:
-    from github_search.github_tools import gh_mcp
-    suite.mount(gh_mcp, namespace="gh")
-else:
-    # GitHub Search MCP disabled
-    pass
+
+def _enabled(flag: str, default: str = "false") -> bool:
+    return os.getenv(flag, default).lower() in ("true", "1", "yes")
+
+
+for flag, module_path, app_name, namespace in MODULES:
+    if not _enabled(flag):
+        continue  # this sub-app is disabled
+    try:
+        module = __import__(module_path, fromlist=[app_name])
+    except ImportError as exc:
+        print(f"[skip] {namespace}: cannot import {module_path} ({exc})", file=sys.stderr)
+        continue
+    suite.mount(getattr(module, app_name), namespace=namespace)
+
 
 if __name__ == "__main__":
     suite.run()
