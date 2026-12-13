@@ -92,4 +92,4 @@ Start the server and ask for its tool list to see the exact names.
 
 ## License
 
-No license yet. Add one before you publish this repository.
+MIT. See [LICENSE](LICENSE). The sites the tools read keep their own terms.
