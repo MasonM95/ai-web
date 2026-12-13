@@ -8,8 +8,7 @@ fetching transcripts, and more using the ytscrape library.
 from __future__ import annotations
 
 import os
-import asyncio
-from typing import AsyncIterator, Iterator, List, Optional, Union
+from typing import List, Optional, Union
 
 # Workaround for FastMCP log_level validation issue
 # Set FASTMCP_LOG_LEVEL explicitly to avoid trailing space issues
