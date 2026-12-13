@@ -6,6 +6,8 @@ large numbers of requests:
 
 * **Hacker News** - the Algolia search API (hn.algolia.com/api). Stories and
   full comment threads, all history.
+* **Google News** - the public RSS feeds. Current events, by search or by
+  topic, in many languages.
 * **Wikipedia** - the MediaWiki API. Search and full article text in any
   language.
 * **arXiv** - the public Atom API. Papers, abstracts and authors.
@@ -17,6 +19,8 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from html import unescape
 from typing import Any, Dict, List, Optional
 
@@ -29,8 +33,20 @@ from common.http import clamp, fetch, fetch_json, strip_tags
 research_mcp = FastMCP(name="Research")
 
 HN = "https://hn.algolia.com/api/v1"
+NEWS = "https://news.google.com/rss"
 WIKI = "https://{lang}.wikipedia.org/w/api.php"
 ARXIV = "https://export.arxiv.org/api/query"
+
+NEWS_TOPICS = (
+    "WORLD",
+    "NATION",
+    "BUSINESS",
+    "TECHNOLOGY",
+    "ENTERTAINMENT",
+    "SPORTS",
+    "SCIENCE",
+    "HEALTH",
+)
 
 # Wikipedia refuses a browser User-Agent string on the API host.
 WIKI_HEADERS = {"User-Agent": "AIWebToolsSuite/1.0 (MCP research tool)"}
@@ -143,6 +159,113 @@ def get_hackernews_post(item_id: str, comment_limit: int = 100) -> Dict[str, Any
     story = _hn_hit(data)
     story["comments"] = comments[:comment_limit]
     return story
+
+
+# --------------------------------------------------------------------------- #
+# Google News (RSS)
+# --------------------------------------------------------------------------- #
+
+def _rss_field(block: str, tag: str) -> str:
+    """Read one RSS tag as clean text."""
+    match = re.search(rf"<{tag}[^>]*>(.*?)</{tag}>", block, re.S)
+    return _text(match.group(1)) if match else ""
+
+
+def _rss_date(text: str) -> str:
+    """Turn an RFC 822 RSS date into '2026-12-08T12:00:01Z'."""
+    try:
+        moment = parsedate_to_datetime(text)
+    except (TypeError, ValueError):
+        return text
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _news_item(block: str) -> Dict[str, Any]:
+    source = _rss_field(block, "source")
+    title = _rss_field(block, "title")
+    if source and title.endswith(f" - {source}"):  # Google adds " - Source"
+        title = title[: -len(source) - 3]
+    site = re.search(r'<source url="([^"]+)"', block)
+    return {
+        "title": title,
+        "source": source,
+        "publisher_site": site.group(1) if site else "",
+        "published": _rss_date(_rss_field(block, "pubDate")),
+        "link": _rss_field(block, "link"),
+    }
+
+
+def _news(path: str, query: Optional[str], limit: int, lang: str, country: str) -> List[Dict[str, Any]]:
+    """Read one Google News feed and return its items."""
+    lang, country = lang.lower(), country.upper()
+    params: Dict[str, Any] = {
+        "hl": f"{lang}-{country}",
+        "gl": country,
+        "ceid": f"{country}:{lang}",
+    }
+    if query:
+        params["q"] = query
+    response = fetch(
+        f"{NEWS}{path}",
+        params=params,
+        headers={"Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.8"},
+        timeout=30,
+    )
+    if response.status_code != 200:
+        raise RuntimeError(f"Google News returned HTTP {response.status_code}: {response.text[:200]}")
+    blocks = re.findall(r"<item>(.*?)</item>", response.text, re.S)
+    return [_news_item(block) for block in blocks[: clamp(limit, 1, 100)]]
+
+
+@research_mcp.tool
+def search_news(
+    query: str,
+    limit: int = 20,
+    when: Optional[str] = None,
+    lang: str = "en",
+    country: str = "US",
+) -> List[Dict[str, Any]]:
+    """
+    Search current news with Google News, newest first.
+
+    Args:
+        query: Words to search for. Quotes, "site:bbc.com" and "intitle:" work.
+        limit: Maximum articles (default 20, max 100).
+        when: Keep recent articles only: "1h", "1d" or "7d". None for all.
+        lang: Language code, for example "en", "de", "fr".
+        country: Country code for the edition, for example "US", "GB", "DE".
+
+    Returns:
+        List of articles with 'title', 'source', 'publisher_site', 'published'
+        (UTC time) and 'link'. The link is a Google News redirect that opens
+        the article; the publisher name is in 'source'.
+    """
+    text = query.strip()
+    if when:
+        text = f"{text} when:{when.strip()}"
+    return _news("/search", text, limit, lang, country)
+
+
+@research_mcp.tool
+def get_news_topic(topic: str = "WORLD", limit: int = 20, lang: str = "en", country: str = "US") -> List[Dict[str, Any]]:
+    """
+    Read the top news for one topic.
+
+    Args:
+        topic: WORLD, NATION, BUSINESS, TECHNOLOGY, ENTERTAINMENT, SPORTS,
+            SCIENCE or HEALTH (default WORLD).
+        limit: Maximum articles (default 20, max 100).
+        lang: Language code, for example "en", "de", "fr".
+        country: Country code for the edition, for example "US", "GB", "DE".
+
+    Returns:
+        List of articles with 'title', 'source', 'publisher_site', 'published'
+        and 'link', the same shape as search_news.
+    """
+    name = topic.strip().upper()
+    if name not in NEWS_TOPICS:
+        raise ValueError(f"Unknown topic '{topic}'. Use one of: {', '.join(NEWS_TOPICS)}.")
+    return _news(f"/headlines/section/topic/{name}", None, limit, lang, country)
 
 
 # --------------------------------------------------------------------------- #
