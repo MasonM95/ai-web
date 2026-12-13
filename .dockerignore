@@ -1,0 +1,10 @@
+.venv
+.env
+.git
+.gitignore
+.freebuff
+info
+__pycache__
+**/__pycache__
+*.py[cod]
+*.log

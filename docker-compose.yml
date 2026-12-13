@@ -1,0 +1,14 @@
+services:
+  mcp:
+    build: .
+    image: ai-web-tools-suite
+    ports:
+      # MCP_PORT is the host port. The container always listens on 6565.
+      - "${MCP_PORT:-6565}:6565"
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 6565
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped

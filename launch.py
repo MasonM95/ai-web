@@ -1,26 +1,77 @@
+"""Start the AI Web Tools Suite.
+
+Set MCP_PROTOCOL to choose how clients connect:
+
+* ``openapi`` (default) - mcpo gateway: REST endpoints and docs at ``/docs``.
+* ``http`` - streamable HTTP at ``MCP_PATH``.
+* ``sse`` - server-sent events at ``MCP_PATH``.
+* ``stdio`` - stdio, for a client that starts the server itself.
+
+MCP_HOST and MCP_PORT set the address. MCP_PYTHON picks the interpreter.
+"""
+
 import os
-import sys
+import shutil
 import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
 try:
     from dotenv import load_dotenv
-    load_dotenv()
+
+    load_dotenv(ROOT / ".env")
 except ImportError:
-    pass
+    pass  # dotenv optional
+
+SERVER = ROOT / "main_server.py"
+PROTOCOLS = ("openapi", "http", "sse", "stdio")
 
 
-def launch_mcpo(port: int, filePath: str):
-    command_str = f'uvx --with \"mcp<2\" --with \"fastapi<0.145\" mcpo --port {port} -- .venv/Scripts/python.exe -u {filePath}'
+def project_python() -> str:
+    """Return the interpreter that runs the server: env override, then .venv."""
+    if os.getenv("MCP_PYTHON"):
+        return os.environ["MCP_PYTHON"]
+    for candidate in (".venv/Scripts/python.exe", ".venv/bin/python"):
+        path = ROOT / candidate
+        if path.exists():
+            return str(path)
+    return sys.executable
 
-    print(f"Launching MCP server with command:\\n{command_str}\\n")
+
+def main() -> int:
+    protocol = os.getenv("MCP_PROTOCOL", "openapi").lower()
+    if protocol not in PROTOCOLS:
+        print(f"MCP_PROTOCOL must be one of: {', '.join(PROTOCOLS)}", file=sys.stderr)
+        return 2
+
+    server = [project_python(), "-u", str(SERVER)]
+
+    if protocol != "openapi":  # http, sse and stdio: run the server directly
+        print(f"Launching {protocol} transport for {SERVER.name}", flush=True)
+        return subprocess.call(server, env={**os.environ, "MCP_PROTOCOL": protocol}, cwd=ROOT)
+
+    port = os.getenv("MCP_PORT", "6565")
+    host = os.getenv("MCP_HOST", "127.0.0.1")
+    # mcpo needs its own environment: its FastAPI and MCP pins differ from ours.
+    # mcp 1.30 closes the stdio child at once on Windows; 1.26 works.
+    # MCP_MCPO points at an isolated install; otherwise uvx makes one per run.
+    mcpo = [os.environ["MCP_MCPO"]] if os.getenv("MCP_MCPO") else [
+        shutil.which("uvx") or "uvx",
+        "--with", "mcp==1.26.0",
+        "--with", "fastapi<0.145",
+        "mcpo",
+    ]
+    command = mcpo + ["--host", host, "--port", port, "--", *server]
+    print(f"Launching mcpo on http://{host}:{port}/docs\nCommand: {' '.join(command)}\n", flush=True)
 
     try:
-        process = subprocess.Popen(command_str, shell=True)
-        process.wait()
+        return subprocess.call(command, cwd=ROOT)
     except KeyboardInterrupt:
-        print("\\nStopping MCP server launcher...")
-        process.terminate()
-        sys.exit(0)
+        print("\nStopping MCP server launcher...")
+        return 0
 
 
 if __name__ == "__main__":
-    launch_mcpo(6565, "main_server.py")
+    raise SystemExit(main())

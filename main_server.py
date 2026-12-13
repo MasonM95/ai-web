@@ -49,4 +49,20 @@ for flag, module_path, app_name, namespace in MODULES:
 
 
 if __name__ == "__main__":
-    suite.run()
+    # MCP_PROTOCOL picks the transport: stdio (default), http or sse.
+    # "openapi" means mcpo serves this server and talks to it over stdio.
+    protocol = os.getenv("MCP_PROTOCOL", "stdio").lower()
+    if protocol == "openapi":
+        protocol = "stdio"
+
+    options = {}
+    if protocol != "stdio":
+        options = {
+            "host": os.getenv("MCP_HOST", "127.0.0.1"),
+            "port": int(os.getenv("MCP_PORT", "6565")),
+        }
+        if os.getenv("MCP_PATH"):
+            options["path"] = os.environ["MCP_PATH"]
+
+    # No banner: on Windows a banner in the child's stream breaks mcpo stdio.
+    suite.run(transport=protocol, show_banner=False, **options)
