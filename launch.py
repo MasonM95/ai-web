@@ -55,13 +55,14 @@ def main() -> int:
     port = os.getenv("MCP_PORT", "6565")
     host = os.getenv("MCP_HOST", "127.0.0.1")
     # mcpo needs its own environment: its FastAPI and MCP pins differ from ours.
-    # mcp 1.30 closes the stdio child at once on Windows; 1.26 works.
+    # Keep these versions the same as the Dockerfile. mcp 1.30 closes the stdio
+    # child at once on Windows, so 1.26 stays.
     # MCP_MCPO points at an isolated install; otherwise uvx makes one per run.
     mcpo = [os.environ["MCP_MCPO"]] if os.getenv("MCP_MCPO") else [
         shutil.which("uvx") or "uvx",
         "--with", "mcp==1.26.0",
         "--with", "fastapi<0.145",
-        "mcpo",
+        "mcpo==0.0.22",
     ]
     command = mcpo + ["--host", host, "--port", port, "--", *server]
     print(f"Launching mcpo on http://{host}:{port}/docs\nCommand: {' '.join(command)}\n", flush=True)
