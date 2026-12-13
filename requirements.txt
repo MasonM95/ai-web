@@ -1,0 +1,13 @@
+# Core server
+fastmcp>=4.0.0
+mcp>=2.0.0
+python-dotenv>=1.0.0
+requests>=2.32.0
+rapidfuzz>=3.9.0
+ytscrape>=2.0.0
+
+# Free keyless web access modules (web, ebay, aliexpress, reddit)
+curl_cffi>=0.7.0        # browser TLS fingerprint: needed by DuckDuckGo, eBay, AliExpress
+trafilatura>=2.0.0      # page to Markdown
+ddgs>=9.0.0             # multi-engine search without a key
+json5>=0.9.3            # reads the AliExpress JavaScript data object
