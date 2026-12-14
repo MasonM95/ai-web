@@ -105,13 +105,14 @@ def get_npm_package(name: str) -> Dict[str, Any]:
 
 
 @pkg_mcp.tool
-def search_npm(query: str, limit: int = 10) -> List[Dict[str, Any]]:
+def search_npm(query: str, limit: int = 10, offset: int = 0) -> List[Dict[str, Any]]:
     """
     Search the npm registry.
 
     Args:
         query: Words to find ("mcp server").
         limit: Maximum packages (default 10, max 25).
+        offset: Number of packages to skip, for the next page (default 0).
 
     Returns:
         List of packages with 'name', 'version', 'summary', 'date' and
@@ -123,7 +124,7 @@ def search_npm(query: str, limit: int = 10) -> List[Dict[str, Any]]:
 
     data = fetch_json(
         NPM_SEARCH,
-        params={"text": query, "size": clamp(limit, 1, 25)},
+        params={"text": query, "size": clamp(limit, 1, 25), "from": clamp(offset, 0, 1000)},
         name="npm search",
     )
     results: List[Dict[str, Any]] = []

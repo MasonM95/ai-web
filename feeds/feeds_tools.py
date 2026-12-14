@@ -24,7 +24,7 @@ os.environ.setdefault("FASTMCP_LOG_LEVEL", "INFO")
 from fastmcp import FastMCP
 from xml.etree import ElementTree as ET
 
-from common.http import clamp, fetch, strip_tags
+from common.http import clamp, ensure_allowed, fetch, page_slice, strip_tags
 
 feeds_mcp = FastMCP(name="Feeds")
 
@@ -95,7 +95,7 @@ _ATTR = re.compile(r'([\w:-]+)\s*=\s*["\'](.*?)["\']', re.S | re.I)
 
 
 @feeds_mcp.tool
-def get_feed(url: str, limit: int = 15) -> List[Dict[str, Any]]:
+def get_feed(url: str, limit: int = 15, offset: int = 0) -> List[Dict[str, Any]]:
     """
     Read the newest items of an RSS or Atom feed.
 
@@ -104,6 +104,7 @@ def get_feed(url: str, limit: int = 15) -> List[Dict[str, Any]]:
              ``discover_feeds`` first if you only have the site address.
         limit: Maximum items to return (default 15, max 50). Feeds are
                already in the publisher's order, usually newest first.
+        offset: Number of items to skip, for the next page (default 0).
 
     Returns:
         List of items with 'title', 'link', 'published', 'author', 'summary'
@@ -112,6 +113,7 @@ def get_feed(url: str, limit: int = 15) -> List[Dict[str, Any]]:
     if not url.lower().startswith(("http://", "https://")):
         raise ValueError("Give a full feed URL that starts with http:// or https://")
 
+    ensure_allowed(url)
     response = fetch(url, timeout=30, headers={"Accept": "application/rss+xml,application/atom+xml,application/xml,text/xml,*/*"})
     if response.status_code != 200:
         raise RuntimeError(f"Feed returned HTTP {response.status_code} for {url}")
@@ -132,7 +134,7 @@ def get_feed(url: str, limit: int = 15) -> List[Dict[str, Any]]:
     if not nodes:
         raise RuntimeError("The XML has no RSS items and no Atom entries. It may be a sitemap.")
 
-    return [_item(node, source) for node in nodes[: clamp(limit, 1, 50)]]
+    return [_item(node, source) for node in page_slice(nodes, offset, clamp(limit, 1, 50))]
 
 
 @feeds_mcp.tool
@@ -147,6 +149,7 @@ def discover_feeds(url: str) -> List[Dict[str, Any]]:
         List of feeds with 'title', 'type' and 'url'. A common fallback is
         ``/feed`` or ``/rss.xml`` when the page has no link tag.
     """
+    ensure_allowed(url)
     response = fetch(url, timeout=30)
     if response.status_code != 200:
         raise RuntimeError(f"Page returned HTTP {response.status_code} for {url}")

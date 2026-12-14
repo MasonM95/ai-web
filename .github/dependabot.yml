@@ -1,0 +1,17 @@
+version: 2
+
+# Python dependencies are refreshed by .github/workflows/lock-refresh.yml,
+# because requirements.lock needs uv and Dependabot cannot rebuild it.
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly

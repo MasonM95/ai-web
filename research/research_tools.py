@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import timezone
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
 from typing import Any, Dict, List, Optional
@@ -28,7 +28,7 @@ os.environ.setdefault("FASTMCP_LOG_LEVEL", "INFO")
 
 from fastmcp import FastMCP
 
-from common.http import clamp, fetch, fetch_json, strip_tags
+from common.http import clamp, fetch, fetch_json, page_slice, strip_tags
 
 research_mcp = FastMCP(name="Research")
 
@@ -83,6 +83,7 @@ def search_hackernews(
     sort: str = "relevance",
     stories_only: bool = True,
     after: Optional[str] = None,
+    offset: int = 0,
 ) -> List[Dict[str, Any]]:
     """
     Search Hacker News stories and comments.
@@ -93,14 +94,16 @@ def search_hackernews(
         sort: "relevance" (default) or "date" (newest first).
         stories_only: True (default) for stories, False to include comments.
         after: Only results newer than this UTC date, for example "2025-01-01".
+        offset: Number of results to skip, for the next page (default 0).
 
     Returns:
         List of hits with 'id', 'title', 'url', 'points', 'comments',
         'author', 'created_at', 'discussion' and 'text'.
     """
+    offset = clamp(offset, 0, 900)
     params: Dict[str, Any] = {
         "query": query,
-        "hitsPerPage": clamp(limit, 1, 100),
+        "hitsPerPage": clamp(offset + limit, 1, 1000),
         "tags": "story" if stories_only else "(story,comment)",
     }
     if after:
@@ -108,13 +111,11 @@ def search_hackernews(
 
     endpoint = "search_by_date" if sort == "date" else "search"
     data = fetch_json(f"{HN}/{endpoint}", params=params, name="Hacker News")
-    return [_hn_hit(hit) for hit in data.get("hits", [])]
+    return page_slice([_hn_hit(hit) for hit in data.get("hits", [])], offset, clamp(limit, 1, 100))
 
 
 def _epoch(date: Optional[str]) -> int:
     """Turn '2025-01-01' into a Unix timestamp."""
-    from datetime import datetime, timezone
-
     try:
         return int(datetime.strptime(date or "", "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
     except ValueError:
@@ -191,7 +192,14 @@ def _news_item(block: str) -> Dict[str, Any]:
     }
 
 
-def _news(path: str, query: Optional[str], limit: int, lang: str, country: str) -> List[Dict[str, Any]]:
+def _news(
+    path: str,
+    query: Optional[str],
+    limit: int,
+    lang: str,
+    country: str,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
     """Read one Google News feed and return its newest items."""
     lang, country = lang.lower().split("-")[0], country.upper()
     params: Dict[str, Any] = {"hl": f"{lang}-{country}", "gl": country, "ceid": f"{country}:{lang}"}
@@ -201,11 +209,17 @@ def _news(path: str, query: Optional[str], limit: int, lang: str, country: str) 
     if response.status_code != 200:
         raise RuntimeError(f"Google News returned HTTP {response.status_code}: {response.text[:200]}")
     blocks = re.findall(r"<item>(.*?)</item>", response.text, re.S)
-    return [_news_item(block) for block in blocks[: clamp(limit, 1, 100)]]
+    return page_slice([_news_item(block) for block in blocks], offset, clamp(limit, 1, 100))
 
 
 @research_mcp.tool
-def search_news(query: str, limit: int = 20, lang: str = "en", country: str = "US") -> List[Dict[str, Any]]:
+def search_news(
+    query: str,
+    limit: int = 20,
+    lang: str = "en",
+    country: str = "US",
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
     """
     Search current news with Google News, newest first.
 
@@ -215,17 +229,24 @@ def search_news(query: str, limit: int = 20, lang: str = "en", country: str = "U
         limit: Maximum articles (default 20, max 100).
         lang: Language code, for example "en", "de", "pt-BR".
         country: Country code for the edition, for example "US", "GB", "BR".
+        offset: Number of articles to skip (default 0).
 
     Returns:
         List of articles with 'title', 'source', 'source_url', 'published'
         (UTC time) and 'link'. The link is a Google News redirect that opens
         the article; the publisher name is in 'source'.
     """
-    return _news("/search", query, limit, lang, country)
+    return _news("/search", query, limit, lang, country, offset)
 
 
 @research_mcp.tool
-def get_news_topic(topic: str = "WORLD", limit: int = 20, lang: str = "en", country: str = "US") -> List[Dict[str, Any]]:
+def get_news_topic(
+    topic: str = "WORLD",
+    limit: int = 20,
+    lang: str = "en",
+    country: str = "US",
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
     """
     Read the top news for one topic.
 
@@ -235,6 +256,7 @@ def get_news_topic(topic: str = "WORLD", limit: int = 20, lang: str = "en", coun
         limit: Maximum articles (default 20, max 100).
         lang: Language code, for example "en", "de", "pt-BR".
         country: Country code for the edition, for example "US", "GB", "BR".
+        offset: Number of articles to skip (default 0).
 
     Returns:
         List of articles with 'title', 'source', 'source_url', 'published'
@@ -243,7 +265,7 @@ def get_news_topic(topic: str = "WORLD", limit: int = 20, lang: str = "en", coun
     name = topic.strip().upper()
     if name not in NEWS_TOPICS:
         raise ValueError(f"Unknown topic '{topic}'. Use one of: {', '.join(NEWS_TOPICS)}.")
-    return _news(f"/headlines/section/topic/{name}", None, limit, lang, country)
+    return _news(f"/headlines/section/topic/{name}", None, limit, lang, country, offset)
 
 
 # --------------------------------------------------------------------------- #
@@ -251,7 +273,12 @@ def get_news_topic(topic: str = "WORLD", limit: int = 20, lang: str = "en", coun
 # --------------------------------------------------------------------------- #
 
 @research_mcp.tool
-def search_wikipedia(query: str, limit: int = 10, lang: str = "en") -> List[Dict[str, Any]]:
+def search_wikipedia(
+    query: str,
+    limit: int = 10,
+    lang: str = "en",
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
     """
     Search Wikipedia articles.
 
@@ -259,6 +286,7 @@ def search_wikipedia(query: str, limit: int = 10, lang: str = "en") -> List[Dict
         query: Words to search for.
         limit: Maximum articles (default 10, max 50).
         lang: Language code, for example "en", "de", "fr".
+        offset: Number of articles to skip (default 0).
 
     Returns:
         List of articles with 'title', 'snippet', 'words' and 'url'.
@@ -270,6 +298,7 @@ def search_wikipedia(query: str, limit: int = 10, lang: str = "en") -> List[Dict
             "list": "search",
             "srsearch": query,
             "srlimit": clamp(limit, 1, 50),
+            "sroffset": clamp(offset, 0, 10000),
             "format": "json",
         },
         headers=WIKI_HEADERS,
@@ -361,7 +390,12 @@ def _arxiv(params: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 @research_mcp.tool
-def search_arxiv(query: str, limit: int = 20, sort: str = "relevance") -> List[Dict[str, Any]]:
+def search_arxiv(
+    query: str,
+    limit: int = 20,
+    sort: str = "relevance",
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
     """
     Search arXiv papers.
 
@@ -369,6 +403,7 @@ def search_arxiv(query: str, limit: int = 20, sort: str = "relevance") -> List[D
         query: Words, or a field query like 'au:LeCun' or 'ti:transformer'.
         limit: Maximum papers (default 20, max 100).
         sort: "relevance" (default) or "date" (newest first).
+        offset: Number of papers to skip (default 0).
 
     Returns:
         List of papers with 'id', 'title', 'abstract', 'authors', 'published',
@@ -378,7 +413,7 @@ def search_arxiv(query: str, limit: int = 20, sort: str = "relevance") -> List[D
     return _arxiv(
         {
             "search_query": f"all:{query}" if ":" not in query else query,
-            "start": 0,
+            "start": clamp(offset, 0, 10000),
             "max_results": clamp(limit, 1, 100),
             "sortBy": order,
             "sortOrder": "descending",

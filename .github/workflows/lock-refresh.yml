@@ -1,0 +1,29 @@
+name: Refresh lock
+
+on:
+  schedule:
+    - cron: "0 4 1 * *" # first day of each month, 04:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Rebuild requirements.lock
+        run: uv pip compile --universal requirements.txt -o requirements.lock
+      - name: Commit the new lock
+        run: |
+          if git diff --quiet -- requirements.lock; then
+            echo "The lock is already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add requirements.lock
+          git commit -m "chore(deps): refresh requirements.lock"
+          git push

@@ -4,7 +4,7 @@
 #   docker run --rm -p 6565:6565 --env-file .env ai-web-tools-suite
 FROM python:3.12-slim
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /uvx /bin/
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -28,7 +28,7 @@ RUN uv tool install "mcpo==0.0.22" --with 'mcp==1.26.0' --with 'fastapi<0.145'
 COPY . .
 
 EXPOSE 6565
-# The script skips the port check for stdio, which has no port.
+# Calls the catalog tool through the gateway. stdio has no port, so it skips.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["python", "healthcheck.py"]
 

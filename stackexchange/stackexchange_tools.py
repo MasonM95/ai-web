@@ -19,7 +19,7 @@ os.environ.setdefault("FASTMCP_LOG_LEVEL", "INFO")
 
 from fastmcp import FastMCP
 
-from common.http import clamp, fetch_json, strip_tags
+from common.http import clamp, fetch_json, page_slice, strip_tags
 
 se_mcp = FastMCP(name="StackExchange")
 
@@ -63,7 +63,12 @@ def _question(item: Dict[str, Any], body: bool = False) -> Dict[str, Any]:
 
 
 @se_mcp.tool
-def search_questions(query: str, site: str = "stackoverflow", limit: int = 10) -> List[Dict[str, Any]]:
+def search_questions(
+    query: str,
+    site: str = "stackoverflow",
+    limit: int = 10,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
     """
     Search questions on a Stack Exchange site.
 
@@ -71,6 +76,7 @@ def search_questions(query: str, site: str = "stackoverflow", limit: int = 10) -
         query: Words to find ("python asyncio timeout").
         site: API site name (default "stackoverflow").
         limit: Maximum questions (default 10, max 30).
+        offset: Number of questions to skip, for the next page (default 0).
 
     Returns:
         List of questions with 'id', 'title', 'link', 'score', 'answers',
@@ -81,6 +87,7 @@ def search_questions(query: str, site: str = "stackoverflow", limit: int = 10) -
     if not query:
         raise ValueError("Give words to search for.")
 
+    offset = clamp(offset, 0, 70)
     data = _get(
         "search/advanced",
         "Stack Exchange search",
@@ -88,9 +95,9 @@ def search_questions(query: str, site: str = "stackoverflow", limit: int = 10) -
         sort="relevance",
         q=query,
         site=_site(site),
-        pagesize=clamp(limit, 1, 30),
+        pagesize=clamp(offset + limit, 1, 100),
     )
-    return [_question(item) for item in data.get("items", [])]
+    return page_slice([_question(item) for item in data.get("items", [])], offset, clamp(limit, 1, 30))
 
 
 @se_mcp.tool

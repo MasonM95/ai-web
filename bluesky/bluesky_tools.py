@@ -16,7 +16,7 @@ os.environ.setdefault("FASTMCP_LOG_LEVEL", "INFO")
 
 from fastmcp import FastMCP
 
-from common.http import clamp, fetch_json
+from common.http import clamp, fetch_json, page_slice
 
 bsky_mcp = FastMCP(name="BlueskyPublic")
 
@@ -61,7 +61,12 @@ def _get(method: str, **params: Any) -> Dict[str, Any]:
 
 
 @bsky_mcp.tool
-def search_posts(query: str, limit: int = 25, sort: str = "latest") -> List[Dict[str, Any]]:
+def search_posts(
+    query: str,
+    limit: int = 25,
+    sort: str = "latest",
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
     """
     Search public Bluesky posts.
 
@@ -69,6 +74,7 @@ def search_posts(query: str, limit: int = 25, sort: str = "latest") -> List[Dict
         query: Words to find. Plain text, or a hashtag like "#ai".
         limit: Maximum posts (default 25, max 100).
         sort: "latest" (default) or "top" for the most liked.
+        offset: Number of posts to skip, for the next page (default 0).
 
     Returns:
         List of posts with 'url', 'uri', 'author', 'name', 'text',
@@ -80,18 +86,20 @@ def search_posts(query: str, limit: int = 25, sort: str = "latest") -> List[Dict
     if sort not in ("latest", "top"):
         raise ValueError("sort must be 'latest' or 'top'.")
 
-    data = _get("app.bsky.feed.searchPosts", q=query, limit=clamp(limit, 1, 100), sort=sort)
-    return [_post(post) for post in data.get("posts", [])]
+    offset = clamp(offset, 0, 100)
+    data = _get("app.bsky.feed.searchPosts", q=query, limit=clamp(offset + limit, 1, 100), sort=sort)
+    return page_slice([_post(post) for post in data.get("posts", [])], offset, clamp(limit, 1, 100))
 
 
 @bsky_mcp.tool
-def search_people(query: str, limit: int = 10) -> List[Dict[str, Any]]:
+def search_people(query: str, limit: int = 10, offset: int = 0) -> List[Dict[str, Any]]:
     """
     Find public Bluesky accounts by name or handle.
 
     Args:
         query: Words to find ("climate scientist").
         limit: Maximum profiles (default 10, max 25).
+        offset: Number of profiles to skip (default 0).
 
     Returns:
         List of profiles with 'did', 'handle', 'name', 'description' and
@@ -101,8 +109,9 @@ def search_people(query: str, limit: int = 10) -> List[Dict[str, Any]]:
     if not query:
         raise ValueError("Give words to search for.")
 
-    data = _get("app.bsky.actor.searchActors", q=query, limit=clamp(limit, 1, 25))
-    return [
+    offset = clamp(offset, 0, 25)
+    data = _get("app.bsky.actor.searchActors", q=query, limit=clamp(offset + limit, 1, 25))
+    profiles = [
         {
             "did": actor.get("did"),
             "handle": actor.get("handle"),
@@ -112,6 +121,7 @@ def search_people(query: str, limit: int = 10) -> List[Dict[str, Any]]:
         }
         for actor in data.get("actors", [])
     ]
+    return page_slice(profiles, offset, clamp(limit, 1, 25))
 
 
 @bsky_mcp.tool
@@ -146,13 +156,15 @@ def get_profile(handle: str) -> Dict[str, Any]:
 
 
 @bsky_mcp.tool
-def get_posts(handle: str, limit: int = 20) -> List[Dict[str, Any]]:
+def get_posts(handle: str, limit: int = 20, offset: int = 0) -> List[Dict[str, Any]]:
     """
     List the recent posts of a public Bluesky account.
 
     Args:
         handle: "bsky.app", "@bsky.app" or a full profile URL.
         limit: Maximum posts (default 20, max 50).
+        offset: Number of posts to skip (default 0). Bluesky caps this feed at
+                50 posts, so larger offsets return an empty list.
 
     Returns:
         List of posts in the same shape as ``search_posts``, plus
@@ -162,10 +174,11 @@ def get_posts(handle: str, limit: int = 20) -> List[Dict[str, Any]]:
     if not actor:
         raise ValueError("Give a Bluesky handle or profile URL.")
 
+    offset = clamp(offset, 0, 50)
     data = _get(
         "app.bsky.feed.getAuthorFeed",
         actor=actor,
-        limit=clamp(limit, 1, 50),
+        limit=clamp(offset + limit, 1, 50),
         filter="posts_no_replies",
     )
     posts: List[Dict[str, Any]] = []
@@ -173,7 +186,7 @@ def get_posts(handle: str, limit: int = 20) -> List[Dict[str, Any]]:
         post = _post(item.get("post") or {})
         post["reposted"] = bool(item.get("reason"))
         posts.append(post)
-    return posts
+    return page_slice(posts, offset, clamp(limit, 1, 50))
 
 
 if __name__ == "__main__":

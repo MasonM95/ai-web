@@ -24,7 +24,18 @@ os.environ.setdefault("FASTMCP_LOG_LEVEL", "INFO")
 
 from fastmcp import FastMCP
 
-from common.http import absolutize, b64url, clamp, fetch, meta_tags, strip_tags
+from common.http import (
+    absolutize,
+    b64url,
+    clamp,
+    ensure_allowed,
+    env_flag,
+    fetch,
+    meta_tags,
+    page_slice,
+    strip_tags,
+    wayback_lookup,
+)
 
 web_mcp = FastMCP(name="WebAccess")
 
@@ -129,43 +140,51 @@ def _ddgs_search(query: str, max_results: int, backend: Optional[str] = None) ->
 
 
 @web_mcp.tool
-def search_web(query: str, max_results: int = 10, engine: str = "auto") -> List[Dict[str, Any]]:
+def search_web(
+    query: str,
+    max_results: int = 10,
+    engine: str = "auto",
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
     """
     Search the web without an API key.
 
     Args:
         query: What to search for.
-        max_results: How many results to return (default 10).
+        max_results: How many results to return (default 10, max 50).
         engine: "auto" (default), "bing", "duckduckgo" or "ddgs".
                 "auto" tries Bing, then DuckDuckGo, then ddgs.
+        offset: Number of results to skip, for the next page (default 0).
 
     Returns:
         List of dicts with 'title', 'url', 'snippet' and 'engine'.
     """
     max_results = clamp(max_results, 1, 50)
+    offset = clamp(offset, 0, 40)
+    fetch_count = clamp(offset + max_results, 1, 50)
     engine = (engine or "auto").lower()
 
     direct: Dict[str, Callable[[], List[Dict[str, Any]]]] = {
-        "bing": lambda: _bing_search(query, max_results),
-        "duckduckgo": lambda: _ddg_search(query, max_results),
-        "ddg": lambda: _ddg_search(query, max_results),
-        "ddgs": lambda: _ddgs_search(query, max_results),
+        "bing": lambda: _bing_search(query, fetch_count),
+        "duckduckgo": lambda: _ddg_search(query, fetch_count),
+        "ddg": lambda: _ddg_search(query, fetch_count),
+        "ddgs": lambda: _ddgs_search(query, fetch_count),
     }
     if engine in direct:
-        return direct[engine]()
+        return page_slice(direct[engine](), offset, max_results)
 
     attempts: List[Callable[[], List[Dict[str, Any]]]] = [
-        lambda: _bing_search(query, max_results),
-        lambda: _ddg_search(query, max_results),
-        lambda: _ddgs_search(query, max_results, backend="bing"),
-        lambda: _ddgs_search(query, max_results),
+        lambda: _bing_search(query, fetch_count),
+        lambda: _ddg_search(query, fetch_count),
+        lambda: _ddgs_search(query, fetch_count, backend="bing"),
+        lambda: _ddgs_search(query, fetch_count),
     ]
     errors: List[str] = []
     for attempt in attempts:
         try:
             results = attempt()
             if results:
-                return results
+                return page_slice(results, offset, max_results)
         except Exception as exc:  # noqa: BLE001 - try the next engine
             errors.append(str(exc))
     raise RuntimeError("All search engines failed: " + " | ".join(errors))
@@ -209,10 +228,48 @@ def _cut(text: str, max_chars: int) -> tuple[str, bool]:
     return text[:limit], len(text) > limit
 
 
+def _page_response(url: str):
+    """Open a page, or its newest Wayback capture when the page is gone."""
+    try:
+        response = fetch(url)
+        if response.status_code < 400:
+            return response, {}
+        reason = f"HTTP {response.status_code}"
+    except Exception as exc:  # noqa: BLE001 - network errors fall back too
+        reason = str(exc)
+
+    if not env_flag("WAYBACK_FALLBACK", True):
+        raise RuntimeError(f"Could not open {url}: {reason}")
+
+    snapshot = wayback_lookup(url)
+    if not snapshot:
+        raise RuntimeError(f"Could not open {url}: {reason}. The Wayback Machine has no copy.")
+    # The Wayback Machine can flag the Chrome TLS fingerprint as a bot, so use
+    # the plain client. The id_ form returns the captured bytes without the
+    # archive toolbar and is reliable for old, script-poor pages.
+    archived = fetch(snapshot.get("raw_url") or snapshot["url"], stealth=False)
+    if archived.status_code >= 400:
+        archived = fetch(snapshot["url"], stealth=False)
+    if archived.status_code >= 400:
+        raise RuntimeError(
+            f"Could not open {url}: {reason}. The Wayback copy at "
+            f"{snapshot['url']} answered HTTP {archived.status_code}."
+        )
+    return archived, {
+        "archived": True,
+        "archive_url": snapshot["url"],
+        "archive_timestamp": snapshot["timestamp"],
+        "original_status": reason,
+    }
+
+
 @web_mcp.tool
 def fetch_page(url: str, max_chars: int = 20000, include_links: bool = False) -> Dict[str, Any]:
     """
     Download a public web page and return its main content as Markdown.
+
+    When the page is gone or blocked, the newest Wayback Machine copy is used
+    instead (set WAYBACK_FALLBACK=false to stop that).
 
     Args:
         url: Full URL to open.
@@ -221,14 +278,16 @@ def fetch_page(url: str, max_chars: int = 20000, include_links: bool = False) ->
 
     Returns:
         Dict with 'url', 'status', 'title', 'description', 'site_name',
-        'markdown', 'length' and 'truncated'.
+        'markdown', 'length', 'truncated' and 'archived'. When 'archived' is
+        true, 'archive_url' and 'original_status' say where it came from.
     """
-    response = fetch(url)
+    ensure_allowed(url)
+    response, archive = _page_response(url)
     html = response.text or ""
     meta = meta_tags(html)
     markdown = _to_markdown(html, include_links)
     body, truncated = _cut(markdown, max_chars)
-    return {
+    result = {
         "url": str(response.url),
         "status": response.status_code,
         "title": _page_title(html, meta),
@@ -237,7 +296,10 @@ def fetch_page(url: str, max_chars: int = 20000, include_links: bool = False) ->
         "markdown": body,
         "length": len(markdown),
         "truncated": truncated,
+        "archived": bool(archive),
     }
+    result.update(archive)
+    return result
 
 
 @web_mcp.tool
@@ -252,16 +314,20 @@ def get_page_html(url: str, max_chars: int = 20000) -> Dict[str, Any]:
     Returns:
         Dict with 'url', 'status', 'content_type', 'html' and 'truncated'.
     """
-    response = fetch(url)
+    ensure_allowed(url)
+    response, archive = _page_response(url)
     text = response.text or ""
     body, truncated = _cut(text, max_chars)
-    return {
+    result = {
         "url": str(response.url),
         "status": response.status_code,
         "content_type": response.headers.get("content-type", ""),
         "html": body,
         "truncated": truncated,
+        "archived": bool(archive),
     }
+    result.update(archive)
+    return result
 
 
 @web_mcp.tool
@@ -277,6 +343,7 @@ def extract_links(url: str, max_links: int = 100, same_domain_only: bool = False
     Returns:
         List of dicts with 'text' and 'url'.
     """
+    ensure_allowed(url)
     response = fetch(url)
     html = response.text or ""
     base = str(response.url)
