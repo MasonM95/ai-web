@@ -16,8 +16,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+# requirements.lock holds the exact tested versions of every dependency.
+COPY requirements.txt requirements.lock ./
+RUN pip install -r requirements.lock
 
 # mcpo needs its own environment: its FastAPI and MCP pins differ from ours.
 # Keep these versions the same as launch.py. mcp 1.30 closes the stdio child
