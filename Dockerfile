@@ -2,7 +2,7 @@
 # Clients connect with MCP_PROTOCOL: openapi (default), http, sse or stdio.
 #   docker build -t ai-web-tools-suite .
 #   docker run --rm -p 6565:6565 --env-file .env ai-web-tools-suite
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /uvx /bin/
 
