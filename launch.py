@@ -40,6 +40,19 @@ def project_python() -> str:
     return sys.executable
 
 
+def bind_host() -> str:
+    """Return MCP_HOST, but not loopback inside a container.
+
+    A container that binds 127.0.0.1 cannot be reached through its
+    published port, so Docker runs use 0.0.0.0 instead.
+    """
+    host = os.getenv("MCP_HOST", "127.0.0.1")
+    if host.lower() in ("127.0.0.1", "localhost", "::1") and Path("/.dockerenv").exists():
+        print(f"MCP_HOST={host} in a container is not reachable from outside. Using 0.0.0.0.", flush=True)
+        return "0.0.0.0"
+    return host
+
+
 def main() -> int:
     protocol = os.getenv("MCP_PROTOCOL", "openapi").lower()
     if protocol not in PROTOCOLS:
@@ -49,11 +62,14 @@ def main() -> int:
     server = [project_python(), "-u", str(SERVER)]
 
     if protocol != "openapi":  # http, sse and stdio: run the server directly
+        env = {**os.environ, "MCP_PROTOCOL": protocol}
+        if protocol in ("http", "sse"):
+            env["MCP_HOST"] = bind_host()
         print(f"Launching {protocol} transport for {SERVER.name}", flush=True)
-        return subprocess.call(server, env={**os.environ, "MCP_PROTOCOL": protocol}, cwd=ROOT)
+        return subprocess.call(server, env=env, cwd=ROOT)
 
     port = os.getenv("MCP_PORT", "6565")
-    host = os.getenv("MCP_HOST", "127.0.0.1")
+    host = bind_host()
     # mcpo needs its own environment: its FastAPI and MCP pins differ from ours.
     # Keep these versions the same as the Dockerfile. mcp 1.30 closes the stdio
     # child at once on Windows, so 1.26 stays.
