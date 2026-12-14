@@ -30,6 +30,10 @@ MODULES = [
     ("ENABLE_HUGGINGFACE", "huggingface.hf_tools", "hf_mcp", "hf"),
     ("ENABLE_INSTAGRAM", "instagram.instagram_tools", "ig_mcp", "ig"),
     ("ENABLE_RESEARCH", "research.research_tools", "research_mcp", "research"),
+    ("ENABLE_FEEDS", "feeds.feeds_tools", "feeds_mcp", "feeds"),
+    ("ENABLE_BLUESKY", "bluesky.bluesky_tools", "bsky_mcp", "bsky"),
+    ("ENABLE_STACKEXCHANGE", "stackexchange.stackexchange_tools", "se_mcp", "se"),
+    ("ENABLE_PACKAGES", "packages.packages_tools", "pkg_mcp", "pkg"),
 ]
 
 
