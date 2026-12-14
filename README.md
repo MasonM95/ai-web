@@ -1,8 +1,9 @@
 # AI Web Tools Suite
 
-One [FastMCP](https://gofastmcp.com) server with 42 free, keyless tools for web
+One [FastMCP](https://gofastmcp.com) server with 53 free, keyless tools for web
 research. It covers YouTube, GitHub, web search, eBay, AliExpress, Reddit,
-Hugging Face, Instagram, Hacker News, Google News, Wikipedia and arXiv.
+Hugging Face, Instagram, Hacker News, Google News, Wikipedia, arXiv, RSS and
+Atom feeds, Bluesky, Stack Exchange, PyPI and npm.
 
 Each source is a small module with its own tool namespace. `main_server.py`
 mounts the modules you enable in `.env`.
@@ -19,11 +20,19 @@ mounts the modules you enable in `.env`.
 ```bash
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv/Scripts/activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 cp .env.example .env
 ```
 
 Edit `.env` and set the flags. Every site flag is `true` in the example.
+
+`requirements.txt` lists the direct dependencies. `requirements.lock` holds the
+exact tested versions, and the image installs from it. After you change the
+list, refresh the lock:
+
+```bash
+uv pip compile --universal requirements.txt -o requirements.lock
+```
 
 ## Run
 
@@ -56,7 +65,10 @@ Or start it with Compose:
 docker compose up -d
 ```
 
-The container always listens on 6565. `MCP_PORT` in `.env` sets the host port.
+The image installs from `requirements.lock`, so it matches the tested versions.
+The container always listens on 6565 on all interfaces; a loopback `MCP_HOST`
+in `.env` is changed to `0.0.0.0` inside Docker. `MCP_PORT` in `.env` sets the
+host port.
 Set `MCP_PROTOCOL` to `http`, `sse` or `stdio` to change the transport. The
 healthcheck skips the port check for `stdio`.
 
@@ -76,6 +88,10 @@ from a `v*` tag, and a short commit tag from every push.
 | `hf` | Hugging Face | models, datasets, readme |
 | `ig` | Instagram | public profile, posts |
 | `research` | Hacker News, Google News, Wikipedia, arXiv | search and read |
+| `feeds` | Any RSS or Atom feed | read a feed, find a feed on a page |
+| `bsky` | Bluesky | posts, people, profile, author posts |
+| `se` | Stack Exchange | questions and answers |
+| `pkg` | PyPI and npm | package details, npm search |
 
 Start the server and ask for its tool list to see the exact names.
 
